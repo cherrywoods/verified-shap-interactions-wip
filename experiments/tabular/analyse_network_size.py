@@ -5,17 +5,56 @@ Analyzes how runtime and bound quality scale with network size (width × depth).
 """
 
 import argparse
+import io
 import re
-from collections import defaultdict
 from pathlib import Path
 from typing import Iterable, Sequence
 
 import numpy as np
 import pandas as pd
+import ruamel.yaml as ryaml
 import yaml
 
 VERBOSE = True
 TIMEOUT = 600  # Runtime threshold in seconds - values above this indicate a timeout
+
+
+def _read_network_header(network_path: Path) -> dict | None:
+    """Read the YAML header from a network file.
+
+    Network files have a YAML header followed by '---' and binary data.
+    Returns the parsed header dict, or None if the file doesn't exist or can't be read.
+    """
+    if not network_path.exists():
+        return None
+    try:
+        with open(network_path, "rb") as f:
+            yaml_lines = []
+            while True:
+                line = f.readline().decode("utf-8")
+                if line.startswith("---"):
+                    break
+                yaml_lines.append(line)
+            return ryaml.YAML().load(io.StringIO("\n".join(yaml_lines)))
+    except Exception:
+        return None
+
+
+def _compute_num_parameters(
+    input_dim: int, output_dim: int, hidden_dim: int, hidden_layers: int
+) -> int:
+    """Compute the total number of parameters in an MLP.
+
+    MLP structure: input -> [hidden_layers x hidden] -> output
+    Each linear layer has weights + biases.
+    """
+    # First layer: input_dim * hidden_dim + hidden_dim (weights + biases)
+    params = input_dim * hidden_dim + hidden_dim
+    # Middle hidden layers: (hidden_layers - 1) * (hidden_dim * hidden_dim + hidden_dim)
+    params += (hidden_layers - 1) * (hidden_dim * hidden_dim + hidden_dim)
+    # Output layer: hidden_dim * output_dim + output_dim
+    params += hidden_dim * output_dim + output_dim
+    return params
 
 
 def _parse_network_size(network_name: str) -> tuple[int | None, int | None]:
@@ -58,6 +97,38 @@ def _load_run(info_path: Path) -> dict | None:
     multi_shap_bab_config = config.get("multi_shap_bab", {})
     features = multi_shap_bab_config.get("features", [])
     num_features = len(features)
+
+    # Extract network info from the model file header
+    test_accuracy = None
+    num_parameters = None
+    model_path_str = config.get("cmd_args", {}).get("model")
+    if model_path_str:
+        # Model path is relative to the repo root, info_path is in output dir
+        # Try resolving relative to common ancestor or as absolute
+        model_path = Path(model_path_str)
+        if not model_path.is_absolute():
+            # Try relative to repo root (parent dirs of experiments/tabular/output/...)
+            repo_root = info_path
+            for _ in range(10):  # Go up at most 10 levels
+                repo_root = repo_root.parent
+                candidate = repo_root / model_path_str
+                if candidate.exists():
+                    model_path = candidate
+                    break
+        header = _read_network_header(model_path)
+        if header:
+            test_accuracy = header.get("test_accuracy")
+            input_dim = header.get("input_dim")
+            output_dim = header.get("output_dim")
+            hidden_dim = header.get("hidden_dim")
+            hidden_layers = header.get("hidden_layers")
+            if all(
+                v is not None
+                for v in [input_dim, output_dim, hidden_dim, hidden_layers]
+            ):
+                num_parameters = _compute_num_parameters(
+                    input_dim, output_dim, hidden_dim, hidden_layers
+                )
 
     # Check if bounds file exists
     bounds_path = info_path.parent / "multi_shap_bab_bounds.feather"
@@ -104,6 +175,8 @@ def _load_run(info_path: Path) -> dict | None:
         "time_to_10pct": time_to_10pct,
         "time_to_1pct": time_to_1pct,
         "final_bounds_pct": final_bounds_pct,
+        "test_accuracy": test_accuracy,
+        "num_parameters": num_parameters,
     }
 
 
@@ -181,6 +254,8 @@ def _load_data_dir(data_dir: Path) -> pd.DataFrame:
             "time_to_10pct": "median",
             "time_to_1pct": "median",
             "final_bounds_pct": "median",
+            "test_accuracy": "first",
+            "num_parameters": "first",
         }
     )
 
@@ -190,7 +265,8 @@ def _load_data_dir(data_dir: Path) -> pd.DataFrame:
 
     grouped = grouped.reset_index()
 
-    # Save the full grouped data
+    # Sort by number of parameters and save
+    grouped = grouped.sort_values("num_parameters")
     grouped.to_csv(data_dir / "network_size_runtimes.csv", index=False)
 
     return grouped
@@ -211,7 +287,7 @@ def _format_table(df: pd.DataFrame, columns: list[str], headers: list[str]) -> s
 
     # Build header
     header_parts = []
-    for col, width in zip(df_display.columns, col_widths):
+    for col, width in zip(df_display.columns, col_widths, strict=True):
         header_parts.append(str(col).rjust(width))
     lines = [" | ".join(header_parts)]
     lines.append("-" * len(lines[0]))
@@ -219,13 +295,17 @@ def _format_table(df: pd.DataFrame, columns: list[str], headers: list[str]) -> s
     # Build rows
     for _, row in df_display.iterrows():
         row_parts = []
-        for col_name, (val, width) in zip(df_display.columns, zip(row, col_widths)):
+        for col_name, (val, width) in zip(
+            df_display.columns, zip(row, col_widths, strict=True), strict=True
+        ):
             if pd.isna(val):
                 row_parts.append("--".rjust(width))
             elif isinstance(val, float):
-                # Use integer formatting for Width/Depth/Iterations columns
-                if col_name in ["Width", "Depth", "Iterations"]:
+                # Use integer formatting for Width/Depth/Iterations/Params columns
+                if col_name in ["Width", "Depth", "Iterations", "Params"]:
                     row_parts.append(f"{int(val)}".rjust(width))
+                elif col_name == "Test Acc.":
+                    row_parts.append(f"{val:.4f}".rjust(width))
                 else:
                     row_parts.append(f"{val:.2f}".rjust(width))
             else:
@@ -268,13 +348,15 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     "time_to_10pct": "median",
                     "time_to_1pct": "median",
                     "final_bounds_pct": "median",
+                    "test_accuracy": "first",
+                    "num_parameters": "first",
                 }
             )
             .reset_index()
         )
 
-    # Sort by width, then depth
-    combined = combined.sort_values(["depth", "width"])
+    # Sort by number of parameters
+    combined = combined.sort_values("num_parameters")
 
     pd.set_option("display.max_rows", None)
     pd.set_option("display.max_columns", None)
@@ -311,15 +393,20 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
 
         if latex:
             print("% Width Scaling Results (depth=1)")
-            print(r"\begin{tabular}{rrrrr}")
+            print(r"\begin{tabular}{rrrrrr}")
             print(r"\toprule")
             print(
-                r"\textbf{Width} & \textbf{Runtime (s)} & \textbf{Iterations} & "
+                r"\textbf{Width} & \textbf{Test Acc.} & \textbf{Runtime (s)} & \textbf{Iterations} & "
                 r"\textbf{Time to 10\%} & \textbf{Final \%} \\"
             )
             print(r"\midrule")
             for _, row in depth_1_display.iterrows():
                 width = int(row["width"])
+                test_acc = (
+                    f"{row['test_accuracy']:.4f}"
+                    if pd.notna(row["test_accuracy"])
+                    else "--"
+                )
                 runtime = f"{row['runtime']:.2f}" if pd.notna(row["runtime"]) else "--"
                 iterations = (
                     f"{int(row['iterations'])}" if pd.notna(row["iterations"]) else "--"
@@ -335,7 +422,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     else "--"
                 )
                 print(
-                    f"{width} & {runtime} & {iterations} & {time_10} & {final_pct} \\\\"
+                    f"{width} & {test_acc} & {runtime} & {iterations} & {time_10} & {final_pct} \\\\"
                 )
             print(r"\bottomrule")
             print(r"\end{tabular}")
@@ -345,12 +432,20 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     depth_1_display,
                     [
                         "width",
+                        "test_accuracy",
                         "runtime",
                         "iterations",
                         "time_to_10pct",
                         "final_bounds_pct",
                     ],
-                    ["Width", "Runtime (s)", "Iterations", "Time to 10%", "Final %"],
+                    [
+                        "Width",
+                        "Test Acc.",
+                        "Runtime (s)",
+                        "Iterations",
+                        "Time to 10%",
+                        "Final %",
+                    ],
                 )
             )
         print()
@@ -367,15 +462,20 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
 
         if latex:
             print("% Depth Scaling Results (width=1024)")
-            print(r"\begin{tabular}{rrrrr}")
+            print(r"\begin{tabular}{rrrrrr}")
             print(r"\toprule")
             print(
-                r"\textbf{Depth} & \textbf{Runtime (s)} & \textbf{Iterations} & "
+                r"\textbf{Depth} & \textbf{Test Acc.} & \textbf{Runtime (s)} & \textbf{Iterations} & "
                 r"\textbf{Time to 10\%} & \textbf{Final \%} \\"
             )
             print(r"\midrule")
             for _, row in depth_varying_display.iterrows():
                 depth = int(row["depth"])
+                test_acc = (
+                    f"{row['test_accuracy']:.4f}"
+                    if pd.notna(row["test_accuracy"])
+                    else "--"
+                )
                 runtime = f"{row['runtime']:.2f}" if pd.notna(row["runtime"]) else "--"
                 iterations = (
                     f"{int(row['iterations'])}" if pd.notna(row["iterations"]) else "--"
@@ -391,7 +491,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     else "--"
                 )
                 print(
-                    f"{depth} & {runtime} & {iterations} & {time_10} & {final_pct} \\\\"
+                    f"{depth} & {test_acc} & {runtime} & {iterations} & {time_10} & {final_pct} \\\\"
                 )
             print(r"\bottomrule")
             print(r"\end{tabular}")
@@ -401,12 +501,20 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     depth_varying_display,
                     [
                         "depth",
+                        "test_accuracy",
                         "runtime",
                         "iterations",
                         "time_to_10pct",
                         "final_bounds_pct",
                     ],
-                    ["Depth", "Runtime (s)", "Iterations", "Time to 10%", "Final %"],
+                    [
+                        "Depth",
+                        "Test Acc.",
+                        "Runtime (s)",
+                        "Iterations",
+                        "Time to 10%",
+                        "Final %",
+                    ],
                 )
             )
         print()
@@ -421,17 +529,25 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
 
     if latex:
         print("% Full Network Size Results")
-        print(r"\begin{tabular}{lrrrrrrr}")
+        print(r"\begin{tabular}{lrrrrrrrr}")
         print(r"\toprule")
         print(
-            r"\textbf{Network} & \textbf{Width} & \textbf{Depth} & \textbf{Runtime (s)} & "
+            r"\textbf{Network} & \textbf{Params} & \textbf{Test Acc.} & \textbf{Runtime (s)} & "
             r"\textbf{Iterations} & \textbf{Time to 10\%} & \textbf{Time to 1\%} & \textbf{Final \%} \\"
         )
         print(r"\midrule")
         for _, row in combined_display.iterrows():
             network = row["network"]
-            width = int(row["width"]) if pd.notna(row["width"]) else "--"
-            depth = int(row["depth"]) if pd.notna(row["depth"]) else "--"
+            num_params = (
+                f"{int(row['num_parameters']):,}"
+                if pd.notna(row["num_parameters"])
+                else "--"
+            )
+            test_acc = (
+                f"{row['test_accuracy']:.4f}"
+                if pd.notna(row["test_accuracy"])
+                else "--"
+            )
             runtime = f"{row['runtime']:.2f}" if pd.notna(row["runtime"]) else "--"
             iterations = (
                 f"{int(row['iterations'])}" if pd.notna(row["iterations"]) else "--"
@@ -450,7 +566,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                 else "--"
             )
             print(
-                f"{network} & {width} & {depth} & {runtime} & {iterations} & "
+                f"{network} & {num_params} & {test_acc} & {runtime} & {iterations} & "
                 f"{time_10} & {time_1} & {final_pct} \\\\"
             )
         print(r"\bottomrule")
@@ -461,8 +577,8 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                 combined_display,
                 [
                     "network",
-                    "width",
-                    "depth",
+                    "num_parameters",
+                    "test_accuracy",
                     "runtime",
                     "iterations",
                     "time_to_10pct",
@@ -471,8 +587,8 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                 ],
                 [
                     "Network",
-                    "Width",
-                    "Depth",
+                    "Params",
+                    "Test Acc.",
                     "Runtime (s)",
                     "Iterations",
                     "Time to 10%",
