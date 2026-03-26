@@ -38,6 +38,8 @@ class MLP(eqx.Module):
     output_dim: int
     hidden_dim: int
     hidden_layers: int
+    activation_function: str
+    residual_connection: bool
 
     def __init__(
         self,
@@ -48,11 +50,15 @@ class MLP(eqx.Module):
         hidden_layers=2,
         input_norm_stats: tuple[Float[Array, " n"], Float[Array, " n"]] | None = None,
         output_norm_stats: tuple[Float[Array, " m"], Float[Array, " m"]] | None = None,
+        activation_function: str = "relu",
+        residual_connection: bool = False,
     ):
         self.input_dim = input_dim
         self.output_dim = output_dim
         self.hidden_dim = hidden_dim
         self.hidden_layers = hidden_layers
+        self.activation_function = activation_function
+        self.residual_connection = residual_connection
 
         if input_norm_stats is None:
             input_mean, input_std = jnp.zeros(input_dim), jnp.ones(input_dim)
@@ -76,13 +82,26 @@ class MLP(eqx.Module):
             layers.append(
                 eqx.nn.Linear(layer_sizes[i - 1], layer_sizes[i], key=keys[i])
             )
-            layers.append(jax.nn.relu)
-        self.layers = layers[:-1]  # remove training ReLU layer
+            match activation_function.lower():
+                case "relu":
+                    layers.append(jax.nn.relu)
+                case "tanh":
+                    layers.append(jax.nn.tanh)
+                case "swish":
+                    layers.append(jax.nn.swish)
+                case _:
+                    raise ValueError(
+                        f"Unknown activation function: {activation_function}"
+                    )
+        self.layers = layers[:-1]  # remove trailing activation layer
 
     def __call__(self, x: Float[Array, " n"]) -> Float[Array, " m"]:
         x = self.input_norm(x)
         for layer in self.layers:
-            x = layer(x)
+            z = layer(x)
+            if self.residual_connection:
+                z = z + x
+            x = z
         return self.output_norm(x)
 
     def save(self, file: str, extra_info: dict | None = None):

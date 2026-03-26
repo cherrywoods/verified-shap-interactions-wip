@@ -42,6 +42,8 @@ if __name__ == "__main__":
     )
     parser.add_argument("--hidden-dim", type=int, default=32)
     parser.add_argument("--hidden-layers", type=int, default=2)
+    parser.add_argument("--activation", type=str, default="relu")
+    parser.add_argument("--residual-connection", action="store_true")
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--epochs", type=int, default=100)
@@ -59,12 +61,17 @@ if __name__ == "__main__":
     ) or is_classification_specified
     hidden_dim = args.hidden_dim
     hidden_layers = args.hidden_layers
+    activation_fn = args.activation
+    residual_connection = args.residual_connection
     batch_size = args.batch_size
     learning_rate = args.learning_rate
     epochs = args.epochs
     seed = args.seed
     print_every = args.print_every
-    out_file = f"{dataset}-mlp-{hidden_dim}x{hidden_layers}.eqx"
+    if residual_connection:
+        out_file = f"{dataset}-resnet-{hidden_dim}x{hidden_layers}-{activation_fn}.eqx"
+    else:
+        out_file = f"{dataset}-mlp-{hidden_dim}x{hidden_layers}-{activation_fn}.eqx"
 
     key = jax.random.PRNGKey(seed)
     np.random.seed(seed + 1)
@@ -162,6 +169,8 @@ if __name__ == "__main__":
         hidden_layers=hidden_layers,
         input_norm_stats=(data_mean, data_std),
         output_norm_stats=(targets_mean, targets_std) if is_regression else None,
+        activation_function=activation_fn,
+        residual_connection=residual_connection,
     )
 
     print("=" * 80)
