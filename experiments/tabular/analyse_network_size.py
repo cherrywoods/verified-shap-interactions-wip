@@ -67,6 +67,32 @@ def _parse_network_size(network_name: str) -> tuple[int | None, int | None]:
     return None, None
 
 
+def _compute_num_params(
+    num_features: int, width: int | None, depth: int | None, output_dim: int = 1
+) -> int | None:
+    """Compute number of parameters for an MLP.
+
+    Architecture: input -> [hidden layers] -> output
+    - First hidden layer: num_features * width + width (weights + biases)
+    - Additional hidden layers: (depth-1) * (width * width + width)
+    - Output layer: width * output_dim + output_dim
+    """
+    if width is None or depth is None or num_features is None:
+        return None
+
+    # First hidden layer
+    params = num_features * width + width
+
+    # Additional hidden layers (depth - 1 more)
+    if depth > 1:
+        params += (depth - 1) * (width * width + width)
+
+    # Output layer
+    params += width * output_dim + output_dim
+
+    return params
+
+
 def _get_runtime_at(condition: np.ndarray, iter_times: np.ndarray) -> float | None:
     """Get the runtime when a condition is first satisfied."""
     idx = np.where(condition)[0]
@@ -226,6 +252,10 @@ def _iter_runs(data_dir: Path) -> Iterable[dict]:
         run = _load_run(info_path)
         if run is not None:
             run.update(path_info)
+            # Compute number of parameters from network architecture
+            run["num_params"] = _compute_num_params(
+                run["num_features"], run["width"], run["depth"]
+            )
             yield run
 
 
@@ -250,6 +280,7 @@ def _load_data_dir(data_dir: Path) -> pd.DataFrame:
             "num_features": "first",
             "width": "first",
             "depth": "first",
+            "num_params": "first",
             "success": "all",  # All repetitions must succeed
             "time_to_10pct": "median",
             "time_to_1pct": "median",
@@ -282,7 +313,15 @@ def _format_table(df: pd.DataFrame, columns: list[str], headers: list[str]) -> s
     col_widths = []
     for col in df_display.columns:
         header_width = len(str(col))
-        data_width = df_display[col].astype(str).str.len().max()
+        # For #Params, calculate width based on comma-formatted numbers
+        if col == "#Params":
+            data_width = (
+                df_display[col]
+                .apply(lambda x: len(f"{int(x):,}") if pd.notna(x) else 2)
+                .max()
+            )
+        else:
+            data_width = df_display[col].astype(str).str.len().max()
         col_widths.append(max(header_width, data_width))
 
     # Build header
@@ -306,6 +345,8 @@ def _format_table(df: pd.DataFrame, columns: list[str], headers: list[str]) -> s
                     row_parts.append(f"{int(val)}".rjust(width))
                 elif col_name == "Test Acc.":
                     row_parts.append(f"{val:.4f}".rjust(width))
+                elif col_name == "#Params":
+                    row_parts.append(f"{int(val):,}".rjust(width))
                 else:
                     row_parts.append(f"{val:.2f}".rjust(width))
             else:
@@ -344,6 +385,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     "num_features": "first",
                     "width": "first",
                     "depth": "first",
+                    "num_params": "first",
                     "success": "all",
                     "time_to_10pct": "median",
                     "time_to_1pct": "median",
@@ -396,7 +438,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
             print(r"\begin{tabular}{rrrrrr}")
             print(r"\toprule")
             print(
-                r"\textbf{Width} & \textbf{Test Acc.} & \textbf{Runtime (s)} & \textbf{Iterations} & "
+                r"\textbf{Width} & \textbf{Test Acc.} & \textbf{\#Params}  & \textbf{Runtime (s)} & \textbf{Iterations} & "
                 r"\textbf{Time to 10\%} & \textbf{Final \%} \\"
             )
             print(r"\midrule")
@@ -405,6 +447,11 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                 test_acc = (
                     f"{row['test_accuracy']:.4f}"
                     if pd.notna(row["test_accuracy"])
+                    else "--"
+                )
+                num_params = (
+                    f"{int(row['num_params']):,}"
+                    if pd.notna(row["num_params"])
                     else "--"
                 )
                 runtime = f"{row['runtime']:.2f}" if pd.notna(row["runtime"]) else "--"
@@ -422,7 +469,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     else "--"
                 )
                 print(
-                    f"{width} & {test_acc} & {runtime} & {iterations} & {time_10} & {final_pct} \\\\"
+                    f"{width} & {test_acc} & {num_params} & {runtime} & {iterations} & {time_10} & {final_pct} \\\\"
                 )
             print(r"\bottomrule")
             print(r"\end{tabular}")
@@ -433,6 +480,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     [
                         "width",
                         "test_accuracy",
+                        "num_params",
                         "runtime",
                         "iterations",
                         "time_to_10pct",
@@ -441,6 +489,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     [
                         "Width",
                         "Test Acc.",
+                        "#Params",
                         "Runtime (s)",
                         "Iterations",
                         "Time to 10%",
@@ -465,7 +514,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
             print(r"\begin{tabular}{rrrrrr}")
             print(r"\toprule")
             print(
-                r"\textbf{Depth} & \textbf{Test Acc.} & \textbf{Runtime (s)} & \textbf{Iterations} & "
+                r"\textbf{Depth} & \textbf{Test Acc.} & \textbf{\#Params} & \textbf{Runtime (s)} & \textbf{Iterations} & "
                 r"\textbf{Time to 10\%} & \textbf{Final \%} \\"
             )
             print(r"\midrule")
@@ -474,6 +523,11 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                 test_acc = (
                     f"{row['test_accuracy']:.4f}"
                     if pd.notna(row["test_accuracy"])
+                    else "--"
+                )
+                num_params = (
+                    f"{int(row['num_params']):,}"
+                    if pd.notna(row["num_params"])
                     else "--"
                 )
                 runtime = f"{row['runtime']:.2f}" if pd.notna(row["runtime"]) else "--"
@@ -491,7 +545,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     else "--"
                 )
                 print(
-                    f"{depth} & {test_acc} & {runtime} & {iterations} & {time_10} & {final_pct} \\\\"
+                    f"{depth} & {test_acc} & {num_params} & {runtime} & {iterations} & {time_10} & {final_pct} \\\\"
                 )
             print(r"\bottomrule")
             print(r"\end{tabular}")
@@ -502,6 +556,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     [
                         "depth",
                         "test_accuracy",
+                        "num_params",
                         "runtime",
                         "iterations",
                         "time_to_10pct",
@@ -510,6 +565,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                     [
                         "Depth",
                         "Test Acc.",
+                        "#Params",
                         "Runtime (s)",
                         "Iterations",
                         "Time to 10%",
@@ -532,7 +588,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
         print(r"\begin{tabular}{lrrrrrrrr}")
         print(r"\toprule")
         print(
-            r"\textbf{Network} & \textbf{Params} & \textbf{Test Acc.} & \textbf{Runtime (s)} & "
+            r"\textbf{Network} & \textbf{Width} & \textbf{Depth} & \textbf{\#Params} & \textbf{Test Acc.} & \textbf{Runtime (s)} & "
             r"\textbf{Iterations} & \textbf{Time to 10\%} & \textbf{Time to 1\%} & \textbf{Final \%} \\"
         )
         print(r"\midrule")
@@ -547,6 +603,11 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                 f"{row['test_accuracy']:.4f}"
                 if pd.notna(row["test_accuracy"])
                 else "--"
+            )
+            width = int(row["width"]) if pd.notna(row["width"]) else "--"
+            depth = int(row["depth"]) if pd.notna(row["depth"]) else "--"
+            num_params = (
+                f"{int(row['num_params']):,}" if pd.notna(row["num_params"]) else "--"
             )
             runtime = f"{row['runtime']:.2f}" if pd.notna(row["runtime"]) else "--"
             iterations = (
@@ -566,7 +627,7 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                 else "--"
             )
             print(
-                f"{network} & {num_params} & {test_acc} & {runtime} & {iterations} & "
+                f"{network} & {width} & {depth} & {num_params} & {test_acc} & {runtime} & {iterations} & "
                 f"{time_10} & {time_1} & {final_pct} \\\\"
             )
         print(r"\bottomrule")
@@ -577,7 +638,9 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                 combined_display,
                 [
                     "network",
-                    "num_parameters",
+                    "width",
+                    "depth",
+                    "num_params",
                     "test_accuracy",
                     "runtime",
                     "iterations",
@@ -587,7 +650,9 @@ def main(data_dirs: Sequence[Path], quiet: bool = False, latex: bool = False) ->
                 ],
                 [
                     "Network",
-                    "Params",
+                    "Width",
+                    "Depth",
+                    "#Params",
                     "Test Acc.",
                     "Runtime (s)",
                     "Iterations",
