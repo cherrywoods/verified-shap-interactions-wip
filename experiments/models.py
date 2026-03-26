@@ -39,7 +39,7 @@ class MLP(eqx.Module):
     hidden_dim: int
     hidden_layers: int
     activation_function: str
-    residual_connection: bool
+    residual_connection: str  # store as str for backwards compatibility
 
     def __init__(
         self,
@@ -58,7 +58,7 @@ class MLP(eqx.Module):
         self.hidden_dim = hidden_dim
         self.hidden_layers = hidden_layers
         self.activation_function = activation_function
-        self.residual_connection = residual_connection
+        self.residual_connection = str(residual_connection)
 
         if input_norm_stats is None:
             input_mean, input_std = jnp.zeros(input_dim), jnp.ones(input_dim)
@@ -99,9 +99,10 @@ class MLP(eqx.Module):
         x = self.input_norm(x)
         for layer in self.layers:
             z = layer(x)
-            if self.residual_connection:
-                z = z + x
-            x = z
+            if self.residual_connection == "True":
+                x = z + x
+            else:
+                x = z
         return self.output_norm(x)
 
     def save(self, file: str, extra_info: dict | None = None):
@@ -113,6 +114,8 @@ class MLP(eqx.Module):
             "output_dim": self.output_dim,
             "hidden_dim": self.hidden_dim,
             "hidden_layers": self.hidden_layers,
+            "activation_function": self.activation_function,
+            "residual_connection": self.residual_connection,
         } | extra_info
         with open(file, "wb") as f:
             yaml_str = io.StringIO()
@@ -131,6 +134,10 @@ class MLP(eqx.Module):
                     break
                 yaml_lines.append(line)
             info_dict = yaml.YAML().load(io.StringIO("\n".join(yaml_lines)))
+            if "activation_function" not in info_dict:
+                info_dict["activation_function"] = "relu"
+            if "residual_connection" not in info_dict:
+                info_dict["residual_connection"] = False
             model = cls(
                 info_dict["input_dim"],
                 info_dict["output_dim"],
@@ -139,6 +146,8 @@ class MLP(eqx.Module):
                 info_dict["hidden_layers"],
                 input_norm_stats=None,
                 output_norm_stats=None,
+                activation_function=info_dict["activation_function"],
+                residual_connection=info_dict["residual_connection"],
             )
             model = eqx.tree_deserialise_leaves(f, model)
             return model
