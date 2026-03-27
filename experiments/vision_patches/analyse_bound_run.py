@@ -1,6 +1,7 @@
 import argparse
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import yaml
@@ -129,6 +130,99 @@ def _load_run_stats(run_dir: Path) -> dict:
     }
 
 
+def _plot_run_summary(run_dir: Path, num_features: int) -> None:
+    iter_stats_path = run_dir / "multi_shap_bab_iter_stats.feather"
+    bounds_path = run_dir / "multi_shap_bab_bounds.feather"
+    if not iter_stats_path.exists() or not bounds_path.exists():
+        print("Skipping plots: iter_stats or bounds file not found.")
+        return
+
+    iter_stats = pd.read_feather(iter_stats_path)
+    bounds = pd.read_feather(bounds_path)
+    iterations = iter_stats["iteration"].values
+
+    # --- Branch counts ---
+    num_branches = iter_stats["num_branches"].values
+    cum_pruned = (
+        iter_stats["num_fully_split"].values
+        + iter_stats["num_tight"].values
+        + iter_stats["num_invalid_bounds"].values
+    ).cumsum()
+    total_branches = num_branches + cum_pruned
+    cum_fully_split = iter_stats["num_fully_split"].values.cumsum()
+    cum_tight = iter_stats["num_tight"].values.cumsum()
+
+    # --- Bounds margin ---
+    lbs = np.array([bounds[(f"{i}", "lb")] for i in range(num_features)]).T
+    ubs = np.array([bounds[(f"{i}", "ub")] for i in range(num_features)]).T
+    gaps = ubs - lbs  # shape: (iterations, features)
+    min_gap = gaps.min(axis=-1)
+    mean_gap = gaps.mean(axis=-1)
+    max_gap = gaps.max(axis=-1)
+
+    default_linewidth = plt.rcParams["lines.linewidth"]
+    default_fontsize = plt.rcParams["font.size"]
+    plt.rcParams.update(
+        {
+            "lines.linewidth": default_linewidth * 1.5,
+            "font.size": default_fontsize * 1.5,
+            "text.usetex": True,
+        }
+    )
+
+    fig = plt.figure(figsize=(18, 5))
+    gs = fig.add_gridspec(1, 3)
+
+    # Left: unpruned, pruned, total
+    ax = fig.add_subplot(gs[0, 0])
+    ax.plot(iterations, num_branches, label="Active (not pruned)")
+    ax.plot(iterations, cum_pruned, label="Pruned (cum.)")
+    ax.plot(iterations, total_branches, label="Total")
+    ax.set_xlabel("Iteration")
+    ax.set_ylabel("Number of branches")
+    ax.set_title("Branch Counts")
+    ax.ticklabel_format(axis="y", style="scientific", scilimits=(0, 0))
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+
+    # Middle: tight, fully split
+    ax = fig.add_subplot(gs[0, 1])
+    ax.plot(iterations, cum_tight, label="Tight (cum.)")
+    ax.plot(iterations, cum_fully_split, label="Fully split (cum.)")
+    ax.set_xlabel("Iteration")
+    ax.set_ylabel("Number of branches")
+    ax.set_title("Pruning Reasons")
+    ax.ticklabel_format(axis="y", style="scientific", scilimits=(0, 0))
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+
+    # Right: bounds margin (min, mean, max)
+    ax = fig.add_subplot(gs[0, 2])
+    ax.plot(iterations, min_gap, label="Min")
+    ax.plot(iterations, mean_gap, label="Mean")
+    ax.plot(iterations, max_gap, label="Max")
+    ax.set_xlabel("Iteration")
+    ax.set_ylabel(r"$\overline{\varphi} - \underline{\varphi}$")
+    ax.set_title("Bounds margin")
+    ax.ticklabel_format(axis="y", style="scientific", scilimits=(0, 0))
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+
+    fig.suptitle(r"MNIST $8 \times 8$ Zero-Baseline Analysis")
+    fig.tight_layout()
+    output_path = run_dir / "run_summary.jpg"
+    fig.savefig(output_path, bbox_inches="tight", dpi=200)
+    plt.close(fig)
+    plt.rcParams.update(
+        {
+            "lines.linewidth": default_linewidth,
+            "font.size": default_fontsize,
+            "text.usetex": False,
+        }
+    )
+    print(f"Wrote {output_path}")
+
+
 def main(run_dir: Path) -> None:
     stats = _load_run_stats(run_dir)
     df = pd.Series(stats, name="value")
@@ -137,6 +231,7 @@ def main(run_dir: Path) -> None:
     with runtime_path.open("w") as f:
         yaml.safe_dump(_serialise_stats(stats), f, sort_keys=False)
     print(f"Wrote {runtime_path}")
+    _plot_run_summary(run_dir, stats["num_features"])
 
 
 if __name__ == "__main__":
