@@ -11,7 +11,7 @@ NETWORKS=(
   "mushroom-mlp-8x1.eqx"
   "mushroom-mlp-8x1-tanh.eqx"
   "mushroom-mlp-8x1-swish.eqx"
-  "mushroom-resnet-22x3-relu.eqx"
+  # "mushroom-resnet-22x3-relu.eqx"
 )
 
 if [ -z ${TIMESTAMP+x} ]; then
