@@ -5,6 +5,8 @@ from functools import partial
 from typing import Callable, Literal
 
 import equinox as eqx
+from flax import linen
+import numpy as np
 import jax
 import jax.numpy as jnp
 import ruamel.yaml as yaml
@@ -104,6 +106,32 @@ class MLP(eqx.Module):
             else:
                 x = z
         return self.output_norm(x)
+
+    def count_unstable_relus(self, data: Float[Array, "n d"]) -> int:
+        """Count unstable ReLU neurons on a batch of inputs.
+
+        A neuron is unstable if its pre-activation value is negative for some
+        inputs and non-negative for others in the provided batch.
+
+        Only meaningful when the activation function is ReLU; returns 0 otherwise.
+        """
+        x = jax.vmap(self.input_norm)(data)
+        unstable = 0
+        for layer in self.layers:
+            if layer is jax.nn.relu:
+                min_pre = x.min(axis=0)
+                max_pre = x.max(axis=0)
+                unstable += int(((min_pre < 0) & (max_pre > 0)).sum())
+                z = jnp.maximum(x, 0)
+            elif isinstance(layer, eqx.nn.Linear):
+                z = jax.vmap(layer)(x)
+            else:
+                z = layer(x)
+            if self.residual_connection == "True" and z.shape == x.shape:
+                x = z + x
+            else:
+                x = z
+        return unstable
 
     def save(self, file: str, extra_info: dict | None = None):
         if extra_info is None:
@@ -316,6 +344,90 @@ class CNN(eqx.Module):
             )
             model, state = eqx.tree_deserialise_leaves(f, (model, state))
             return model, state
+
+
+class FlaxCNN(linen.Module):
+    """A flexible Convolutional Neural Network model definition using Flax.
+
+    Attributes:
+        input_shape: The shape of the input data.
+        model_arch: A sequence of tuples, where each tuple represents a layer
+            in the model. The first element of each tuple is a string
+            representing the layer type, and the remaining elements are the
+            layer parameters. The supported layer types are:
+                - "conv": A convolutional layer with are square kernel.
+                    The second tuple element is the number of filters.
+                    The third tuple element is the kernel size.
+                    The fourth tuple element is a boolean indicating whether
+                    the convolutional layer has a bias term.
+                - "batch_norm": A batch normalization layer.
+                - "relu": A ReLU layer.
+                - "avg_pool": An average pooling layer with a square window.
+                    The first tuple element is the window size.
+                    The second tuple element is the stride.
+                - "dense": A dense layer.
+                    The first tuple element is the number of features.
+                    The second tuple element is a boolean indicating whether
+                    the dense layer has a bias term.
+            Flattening layers are added automatically.
+            Implicitly, the final layer is always a dense layer with the number
+            of classes as features.
+            You do not have to include this layer.
+        num_classes: The number of output classes.
+    """
+
+    input_shape: tuple[int, ...]
+    model_arch: Sequence[
+        tuple[Literal["relu"] | Literal["batch_norm"]]
+        | tuple[Literal["conv"], int, int, bool]
+        | tuple[Literal["avg_pool"], int, int]
+        | tuple[Literal["dense"], int, bool]
+    ]
+    num_classes: int
+
+    @linen.compact
+    def __call__(self, x, training=False):
+        x = x.reshape(-1, *self.input_shape)
+
+        prev_is_image = len(self.input_shape) > 1
+        for layer in self.model_arch:
+            match layer:
+                case ("conv", filters, kernel_size, has_bias):
+                    x = linen.Conv(
+                        features=filters,
+                        kernel_size=(kernel_size, kernel_size),
+                        use_bias=has_bias,
+                    )(x)
+                case ("batch_norm",):
+                    x = linen.BatchNorm(use_running_average=not training)(x)
+                case ("relu",):
+                    x = linen.relu(x)
+                case ("avg_pool", window_size, stride):
+                    x = linen.avg_pool(
+                        x,
+                        window_shape=(window_size, window_size),
+                        strides=(stride, stride),
+                    )
+                case ("dense", features, has_bias):
+                    if prev_is_image:
+                        x = x.reshape(x.shape[0], -1)
+                        prev_is_image = False
+                    x = linen.Dense(features=features, use_bias=has_bias)(x)
+        return linen.Dense(features=self.num_classes)(x)
+
+    def load(self, file: str) -> Callable:
+        """Loads FlaxCNN parameters from a file."""
+        placeholders = self.init(jax.random.PRNGKey(0), jnp.ones(self.input_shape))
+        _, pytree = jax.tree.flatten(placeholders)
+
+        with open(file, "rb") as f, np.load(f, allow_pickle=True) as params:
+            params = [jnp.asarray(p) for p in params.values()]
+        print(pytree)
+        params = jax.tree.unflatten(pytree, params)
+
+        if "params" not in params:
+            params = {"params": params}
+        return partial(self.apply, params)
 
 
 # ------------------------------------------------------------------------------

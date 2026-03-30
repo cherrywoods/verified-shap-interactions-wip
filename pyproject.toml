@@ -3,50 +3,49 @@ name = "shap-bounds"
 version = "0.0.1"
 description = "Compute certified bounds in SHAP values."
 readme = "README.md"
-authors = [
-    { name = "David Boetius", email = "david.boetius@uni-konstanz.de" }
-]
+authors = [{ name = "David Boetius", email = "david.boetius@uni-konstanz.de" }]
 requires-python = ">=3.12"
 dependencies = [
-    "formalax @ file:///${PROJECT_ROOT}/dependencies/formalax",
-    "jax==0.8.1",
-    "jaxtyping==0.3.3",
-    "numpy==2.3.2",
-    "scipy==1.16.1",
-    "pyarrow>=21.0,<23.0"
+  "formalax @ file:///${PROJECT_ROOT}/dependencies/formalax",
+  "jax==0.8.1",
+  "jaxtyping==0.3.3",
+  "numpy==2.3.2",
+  "scipy==1.16.1",
+  "pyarrow>=21.0,<23.0",
 ]
 
 [project.optional-dependencies]
 experiments = [
-    "equinox==0.13.0",
-    "optax==0.2.6",
-    "shap==0.50.0",
-    "torch==2.8.0",
-    "torchvision==0.23.0",
-    "scikit-learn==1.7.2",
-    "scikit-image==0.25.2",
-    "ucimlrepo==0.0.7",
-    "kagglehub==0.3.13",
-    "medmnist==3.0.2",
-    "pandas==2.3.1",
-    "Pillow==12.0.0",
-    "seaborn==0.13.2",
-    "requests==2.32.4",
-    "ruamel.yaml==0.18.16",
-    "tqdm==4.67.1",
-    "psutil==7.1.3",
-    "py-cpuinfo==9.0.0",
-    "GPUtil==1.4.0",
-    "PyQT6==6.10.1",
-    "matplotlib==3.10.7",
-    "seaborn==0.13.2",
-    "cmcrameri==1.9.0",
-    "colour-science==0.4.7",
-    "xgboost==2.0.3",
-    "numba==0.63.0b1",
+  "equinox==0.13.0",
+  "flax==0.12.6",
+  "optax==0.2.6",
+  "shap==0.50.0",
+  "torch==2.8.0",
+  "torchvision==0.23.0",
+  "scikit-learn==1.7.2",
+  "scikit-image==0.25.2",
+  "ucimlrepo==0.0.7",
+  "kagglehub==0.3.13",
+  "medmnist==3.0.2",
+  "pandas==2.3.1",
+  "Pillow==12.0.0",
+  "seaborn==0.13.2",
+  "requests==2.32.4",
+  "ruamel.yaml==0.18.16",
+  "tqdm==4.67.1",
+  "psutil==7.1.3",
+  "py-cpuinfo==9.0.0",
+  "GPUtil==1.4.0",
+  "PyQT6==6.10.1",
+  "matplotlib==3.10.7",
+  "seaborn==0.13.2",
+  "cmcrameri==1.9.0",
+  "colour-science==0.4.7",
+  "xgboost==2.0.3",
+  "numba==0.63.0b1",
 ]
 test = ["pytest==9.0.1"]
-extra = ["jupyter==1.1.1","tqdm==4.67.1"]
+extra = ["jupyter==1.1.1", "tqdm==4.67.1"]
 develop = ["ruff==0.14.4"]
 all = ["shap-bounds[experiments,extra,develop]"]
 
@@ -59,7 +58,7 @@ indent-width = 4
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "B", "W", "I", "N", "ICN", "PT", "Q"]
-ignore = ["F722"]  # jax typing
+ignore = ["F722"]                                                      # jax typing
 fixable = ["ALL"]
 unfixable = []
 

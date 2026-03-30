@@ -28,7 +28,7 @@ from shap_bounds.logger import Logger
 
 from . import shaplib
 from .datasets import NIHChestXrayDataset, load_dataset
-from .models import CNN, MLP
+from .models import CNN, FlaxCNN, MLP
 from .msrshap import leverage_shap, linear_msr, tree_msr
 
 
@@ -293,6 +293,8 @@ class CmdArgs:
     def dataset(self) -> str:
         dataset = self.args.dataset
         if dataset is None:
+            if "mnist_cnn_flax" in self.args.model.stem.lower():
+                return "mnist"
             dataset, *extra = self.args.model.stem.split("-")
             if (
                 dataset.lower() == "fashion"
@@ -414,7 +416,32 @@ class CmdArgs:
 
     @property
     def model(self) -> Callable:
-        if "cnn" in self.args.model.stem.lower():
+        if "mnist_cnn_flax" in self.args.model.stem.lower():
+            model_ = FlaxCNN(
+                input_shape=(28, 28, 1),
+                model_arch=[
+                    ("conv", 32, 3, False),
+                    ("batch_norm",),
+                    ("relu",),
+                    ("avg_pool", 2, 2),
+                    ("conv", 64, 3, False),
+                    ("batch_norm",),
+                    ("relu",),
+                    ("avg_pool", 2, 2),
+                    ("dense", 256, False),
+                    ("batch_norm",),
+                    ("relu",),
+                ],
+                num_classes=10,
+            )
+            model_ = model_.load(self.args.model)
+
+            def model(x):
+                x = jnp.moveaxis(x, 1, -1)  # move channels to last dimension
+                return model_(x)
+
+            return model
+        elif "cnn" in self.args.model.stem.lower():
             model_, state = CNN.load(self.args.model)
             model_ = eqx.nn.inference_mode(model_)
 
