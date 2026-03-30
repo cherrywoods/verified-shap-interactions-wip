@@ -422,7 +422,6 @@ class FlaxCNN(linen.Module):
 
         with open(file, "rb") as f, np.load(f, allow_pickle=True) as params:
             params = [jnp.asarray(p) for p in params.values()]
-        print(pytree)
         params = jax.tree.unflatten(pytree, params)
 
         if "params" not in params:
