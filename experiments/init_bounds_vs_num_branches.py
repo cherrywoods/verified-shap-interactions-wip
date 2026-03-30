@@ -1,8 +1,9 @@
 """Analyse the correlation between initial bound margin and total number of branches.
 
 Runs are aggregated per dataset before plotting.  If the directory containing
-``info.yaml`` is named ``input_N`` or ``repetition_N`` the dataset key is the
-parent directory; otherwise the run directory itself is the dataset.  Per
+``info.yaml`` is named ``input_N``, ``repetition_N``, or ``repeatition_N``
+(common typo) the dataset key is the parent directory; otherwise the run
+directory itself is the dataset.  Per
 dataset the script reports:
 
 - ``max_init_margin_norm``: median over all runs (half-width of initial SHAP
@@ -183,15 +184,15 @@ def _collect_runs(
 
 # Directories whose names match this pattern are replicate slots; the dataset
 # key is their parent directory.
-_REPLICATE_RE = re.compile(r"^(?:input|repetition)_\d+$", re.IGNORECASE)
+_REPLICATE_RE = re.compile(r"^(?:input|repe(?:a?)tition)_\d+$", re.IGNORECASE)
 
 
 def _dataset_key(run_dir: str) -> str:
     """Return the dataset identifier for a run directory.
 
-    If the leaf directory is named ``input_N`` or ``repetition_N`` the key is
-    the parent path (stripping the replicate slot).  Otherwise the directory
-    itself is the key.
+    If the leaf directory is named ``input_N``, ``repetition_N``, or
+    ``repeatition_N`` the key is the parent path (stripping the replicate
+    slot).  Otherwise the directory itself is the key.
     """
     p = Path(run_dir)
     if _REPLICATE_RE.match(p.name):
@@ -312,7 +313,7 @@ def _branches_label(target: float | str) -> str:
     if target == "exact":
         return "total branches"
     pct = target * 100
-    return f"branches to ≤{pct:g}% margin"
+    return f"branches to ≤{pct:g}% HR"
 
 
 def _incomplete_label(target: float | str) -> str:
@@ -328,37 +329,20 @@ def _incomplete_label(target: float | str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _add_break_markers(ax_top, ax_bot, color="k", lw=1.5) -> None:
-    """Draw diagonal break markers on the shared border of two stacked axes."""
-    d = 0.012  # size of diagonal tick in axes-fraction units
-    kwargs = dict(transform=ax_top.transAxes, color=color, linewidth=lw, clip_on=False)
-    ax_top.plot((-d, +d), (-d, +d), **kwargs)
-    ax_top.plot((1 - d, 1 + d), (-d, +d), **kwargs)
-    kwargs = dict(transform=ax_bot.transAxes, color=color, linewidth=lw, clip_on=False)
-    ax_bot.plot((-d, +d), (1 - d, 1 + d), **kwargs)
-    ax_bot.plot((1 - d, 1 + d), (1 - d, 1 + d), **kwargs)
-
-
 def _scatter_plot(
     df: pd.DataFrame,
     output_path: Path,
     norm: bool = True,
     target: float | str = "exact",
 ) -> None:
-    from matplotlib.gridspec import GridSpec
     from matplotlib.lines import Line2D
 
     incomplete = (df["timeout"] | df["max_iters"]).values
     done = ~incomplete
 
-    x_all = df["max_init_margin_norm"].values
+    x_done = df.loc[done, "max_init_margin_norm"].values
     y_done = df.loc[done, "total_branches"].values
-    x_done = x_all[done]
-    x_inc = x_all[incomplete]
-
-    # Fit lines on completed runs only
-    slope, intercept, _, _, _ = scipy.stats.linregress(x_done, y_done)
-    pearson_r = scipy.stats.pearsonr(x_done, y_done)[0]
+    labels_done = df.loc[done, "dataset"].map(lambda p: Path(p).name).values
 
     valid_log = (x_done > 0) & (y_done > 0)
     if valid_log.sum() >= 2:
@@ -368,122 +352,54 @@ def _scatter_plot(
     else:
         log_slope = log_intercept = log_r = float("nan")
 
-    # Colours: orange for incomplete, blue for completed
     c_done = "tab:blue"
-    c_inc = "tab:orange"
 
-    # Height ratios: small top band for "∞" rows, larger bottom for main data.
-    # Replicate for two columns (linear + log-log).
-    fig = plt.figure(figsize=(13, 6))
-    gs = GridSpec(
-        2,
-        2,
-        height_ratios=[1, 5],
-        hspace=0.05,
-        wspace=0.35,
-        left=0.08,
-        right=0.97,
-        top=0.88,
-        bottom=0.12,
+    fig, ax = plt.subplots(figsize=(7, 5), layout="tight")
+
+    ax.scatter(
+        x_done,
+        y_done,
+        c=c_done,
+        alpha=1.0,
+        edgecolors="none",
+        s=25,
+        label="VeriSHAP Runs",
+        zorder=3,
     )
-    ax_top_lin = fig.add_subplot(gs[0, 0])
-    ax_bot_lin = fig.add_subplot(gs[1, 0], sharex=ax_top_lin)
-    ax_top_log = fig.add_subplot(gs[0, 1])
-    ax_bot_log = fig.add_subplot(gs[1, 1], sharex=ax_top_log)
 
-    # ------------------------------------------------------------------
-    # Helper: draw one column (linear or log-log)
-    # ------------------------------------------------------------------
-    def _draw_column(ax_top, ax_bot, log_scale: bool) -> None:
-        # --- bottom (main) axes ---
-        ax_bot.scatter(
-            x_done,
-            y_done,
-            c=c_done,
-            alpha=0.6,
-            edgecolors="none",
-            s=25,
-            label="completed",
-            zorder=3,
+    for xi, yi, lbl in zip(x_done, y_done, labels_done):
+        ax.annotate(
+            lbl,
+            xy=(xi, yi),
+            xytext=(4, 0),
+            textcoords="offset points",
+            fontsize=7,
+            va="center",
+            color="dimgray",
         )
 
-        if log_scale:
-            valid = (x_done > 0) & (y_done > 0)
-            x_fit = np.geomspace(x_done[valid].min(), x_done[valid].max(), 200)
-            y_fit = np.exp(log_intercept) * x_fit**log_slope
-            ax_bot.plot(
-                x_fit,
-                y_fit,
-                color="tab:red",
-                linewidth=1.5,
-                label=f"power fit  (r={log_r:+.3f})",
-                zorder=4,
-            )
-            ax_bot.set_xscale("log")
-            ax_bot.set_yscale("log")
-            ax_bot.set_xlabel(
-                "Max norm. initial bound margin  [log]"
-                if norm
-                else "Max initial bound margin  [log]"
-            )
-            ax_bot.set_ylabel(f"{_branches_label(target).capitalize()}  [log]")
-            ax_bot.set_title("Log–log scale")
-        else:
-            x_fit = np.linspace(x_done.min(), x_done.max(), 200)
-            y_fit = slope * x_fit + intercept
-            ax_bot.plot(
-                x_fit,
-                y_fit,
-                color="tab:red",
-                linewidth=1.5,
-                label=f"linear fit  (r={pearson_r:+.3f})",
-                zorder=4,
-            )
-            ax_bot.set_xlabel(
-                "Max normalised initial bound margin\n(half-width / |model output|)"
-                if norm
-                else "Max initial bound margin  (half-width)"
-            )
-            ax_bot.set_ylabel(_branches_label(target).capitalize())
-            ax_bot.set_title("Linear scale")
+    valid = (x_done > 0) & (y_done > 0)
+    x_fit = np.geomspace(x_done[valid].min(), x_done[valid].max(), 200)
+    y_fit = np.exp(log_intercept) * x_fit**log_slope
+    ax.plot(
+        x_fit,
+        y_fit,
+        color="tab:red",
+        linewidth=1.5,
+        label=f"power fit  (r={log_r:+.3f})",
+        zorder=4,
+    )
+    ax.set_xscale("log")
+    ax.set_xlim(1e0, 1e3)
+    ax.set_yscale("log")
+    ax.set_xlabel(
+        "Max norm. initial bound margin  [log]"
+        if norm
+        else "Max initial bound margin  [log]"
+    )
+    ax.set_ylabel(f"{_branches_label(target).capitalize()}  [log]")
+    ax.grid(True, alpha=0.3, which="both")
 
-        ax_bot.grid(True, alpha=0.3, which="both" if log_scale else "major")
-
-        # --- top (timeout) axes ---
-        # Plot all incomplete runs at y=0.5 (arbitrary, axis hidden)
-        y_band = np.full(x_inc.shape, 0.5)
-        ax_top.scatter(
-            x_inc, y_band, c=c_inc, alpha=0.6, edgecolors="none", s=25, zorder=3
-        )
-
-        if log_scale:
-            ax_top.set_xscale("log")
-
-        ax_top.set_ylim(0, 1)
-        ax_top.set_yticks([0.5])
-        ax_top.set_yticklabels(["∞"], fontsize=10)
-        ax_top.tick_params(axis="x", which="both", bottom=False, labelbottom=False)
-        ax_top.spines["bottom"].set_linestyle("--")
-        ax_top.spines["bottom"].set_linewidth(0.8)
-        ax_top.grid(True, axis="x", alpha=0.3, which="both" if log_scale else "major")
-
-        # Shade the timeout band lightly
-        ax_top.set_facecolor("#fff7ec")
-
-        # Shared x-limits from all data
-        ax_bot.spines["top"].set_linestyle("--")
-        ax_bot.spines["top"].set_linewidth(0.8)
-
-        _add_break_markers(ax_top, ax_bot)
-
-    _draw_column(ax_top_lin, ax_bot_lin, log_scale=False)
-    _draw_column(ax_top_log, ax_bot_log, log_scale=True)
-
-    # Sync x-limits so incomplete points appear above the right completed points
-    for ax_top, ax_bot in [(ax_top_lin, ax_bot_lin), (ax_top_log, ax_bot_log)]:
-        ax_bot.autoscale(axis="x")
-
-    # Global legend
     legend_els = [
         Line2D(
             [0],
@@ -492,31 +408,19 @@ def _scatter_plot(
             color="w",
             markerfacecolor=c_done,
             markersize=8,
-            label="completed",
+            label="VeriSHAP",
         ),
         Line2D(
             [0],
             [0],
-            marker="o",
-            color="w",
-            markerfacecolor=c_inc,
-            markersize=8,
-            label=f"{_incomplete_label(target)}  (∞)",
+            color="tab:red",
+            linewidth=1.5,
+            label=f"power fit  (r={log_r:+.3f})",
         ),
-        Line2D([0], [0], color="tab:red", linewidth=1.5, label="fit (completed only)"),
     ]
-    fig.legend(
-        handles=legend_els,
-        loc="upper center",
-        ncol=3,
-        bbox_to_anchor=(0.5, 0.97),
-        fontsize=9,
-        framealpha=0.9,
-    )
+    ax.legend(handles=legend_els, fontsize=9, framealpha=0.9)
 
-    fig.suptitle(
-        f"Initial bound margin vs. {_branches_label(target)}", y=1.02
-    )
+    fig.suptitle(f"Initial bound margin vs. {_branches_label(target)}")
     fig.savefig(output_path, bbox_inches="tight", dpi=150)
     plt.close(fig)
     print(f"Saved scatter plot to {output_path}")
