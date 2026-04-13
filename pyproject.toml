@@ -6,8 +6,8 @@ readme = "README.md"
 authors = [{ name = "David Boetius", email = "david.boetius@uni-konstanz.de" }]
 requires-python = ">=3.12"
 dependencies = [
-  "formalax @ file:///${PROJECT_ROOT}/dependencies/formalax",
-  "jax==0.8.1",
+  "fmx @ file:///${PROJECT_ROOT}/dependencies/fmx",
+  "jax==0.9.0",
   "jaxtyping==0.3.3",
   "numpy==2.3.2",
   "scipy==1.16.1",
