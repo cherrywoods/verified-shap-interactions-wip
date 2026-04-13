@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Protocol
 
 import pandas as pd
-from formalax import Box
+from fmx import Box
 from ruamel.yaml import YAML, representer
 
 representer.SafeRepresenter.add_representer(

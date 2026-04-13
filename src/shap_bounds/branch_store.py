@@ -2,7 +2,7 @@
 #  Licensed under the MIT license.
 import jax
 import jax.numpy as jnp
-from formalax.utils.zip import strict_zip
+from fmx.utils.zip import strict_zip
 from jaxtyping import Array, Bool, PyTree
 
 __all__ = [

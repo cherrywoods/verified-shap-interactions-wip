@@ -7,7 +7,7 @@ from typing import Callable, Literal
 import jax
 import jax.numpy as jnp
 import numpy as np
-from formalax import Box, crown_ibp, ibp
+from fmx import Box, crown_ibp, ibp
 from jaxtyping import Array, Int, Real
 
 from .priority_branch_store import PriorityBranchStore
@@ -72,11 +72,8 @@ def smears(
         contrib = contribution_fn(coalitions)
         return contrib.squeeze()
 
-    contrib_grads: Callable[[Real[Array, " b *shape"]], Real[Array, " b *shape"]] = (
-        jax.vmap(jax.grad(single_contrib))
-    )
-    smears = compute_bounds(contrib_grads)
-    return smears
+    contrib_grad = jax.grad(single_contrib)
+    return jax.vmap(compute_bounds(contrib_grad))
 
 
 def shap_bab(
@@ -143,8 +140,12 @@ def shap_bab(
     data_axes = tuple(range(1, base_mask.ndim + 1))
 
     contrib = contribution(value_fn, base_mask, feature)
-    bound_contrib = compute_bounds(contrib)
-    fast_bound_contrib = fast_compute_bounds(contrib)
+
+    def single_contrib(coalition):
+        return contrib(jnp.expand_dims(coalition, 0)).squeeze(0)
+
+    bound_contrib = jax.vmap(compute_bounds(single_contrib))
+    fast_bound_contrib = jax.vmap(fast_compute_bounds(single_contrib))
     contrib_smears = smears(contrib)
 
     def compute_bounds(

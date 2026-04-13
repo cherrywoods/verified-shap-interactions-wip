@@ -10,7 +10,7 @@ from warnings import warn
 import jax
 import jax.numpy as jnp
 import numpy as np
-from formalax import Box, alpha_crown, crown, crown_ibp, ibp
+from fmx import Box, alpha_crown, crown, crown_ibp, ibp
 from jaxtyping import Array, Bool, Int, Real
 
 from .branch_queue import BranchQueue
@@ -43,11 +43,8 @@ def smears(
         coalitions = jnp.expand_dims(coalition, axis=0)
         return value_fn(coalitions).squeeze()
 
-    value_grads: Callable[[Real[Array, " b *shape"]], Real[Array, " b *shape"]] = (
-        jax.vmap(jax.grad(single_value))
-    )
-    smears = compute_bounds(value_grads)
-    return smears
+    value_grad = jax.grad(single_value)
+    return jax.vmap(compute_bounds(value_grad))
 
 
 def resolve_compute_bounds(
@@ -165,8 +162,12 @@ def multi_shap_bab(
     start_time = perf_counter()
 
     data_axes = tuple(range(1, base_mask.ndim + 1))
-    bound_value = compute_bounds(value_fn)
-    fast_bound_value = fast_compute_bounds(value_fn)
+
+    def single_value_fn(coalition):
+        return value_fn(jnp.expand_dims(coalition, 0)).squeeze(0)
+
+    bound_value = jax.vmap(compute_bounds(single_value_fn))
+    fast_bound_value = jax.vmap(fast_compute_bounds(single_value_fn))
     value_smears = smears(value_fn)
 
     def selection_priority(branches: BranchData):
