@@ -170,6 +170,41 @@ def _plot_run_summary(run_dir: Path, num_features: int) -> None:
         }
     )
 
+    branches_df = pd.DataFrame(
+        {
+            "iteration": iterations,
+            "active": num_branches,
+            "pruned_cum": cum_pruned,
+            "total": total_branches,
+        }
+    )
+    branches_csv = run_dir / "run_summary_branches.csv"
+    branches_df.to_csv(branches_csv, index=False)
+    print(f"Wrote {branches_csv}")
+
+    pruning_df = pd.DataFrame(
+        {
+            "iteration": iterations,
+            "tight_cum": cum_tight,
+            "fully_split_cum": cum_fully_split,
+        }
+    )
+    pruning_csv = run_dir / "run_summary_pruning.csv"
+    pruning_df.to_csv(pruning_csv, index=False)
+    print(f"Wrote {pruning_csv}")
+
+    margin_df = pd.DataFrame(
+        {
+            "iteration": iterations,
+            "min_gap": min_gap,
+            "mean_gap": mean_gap,
+            "max_gap": max_gap,
+        }
+    )
+    margin_csv = run_dir / "run_summary_margin.csv"
+    margin_df.to_csv(margin_csv, index=False)
+    print(f"Wrote {margin_csv}")
+
     fig = plt.figure(figsize=(18, 5))
     gs = fig.add_gridspec(1, 3)
 
