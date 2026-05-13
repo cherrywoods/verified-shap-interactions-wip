@@ -433,6 +433,42 @@ def main(
                 data.to_csv(est_csv, index=False)
                 print(f"  Saved {estimator} data to {est_csv}")
 
+            agg_frames: list[pd.DataFrame] = []
+            for estimator, data in estimator_data.items():
+                grouped = data.groupby("num_samples")
+                agg = pd.DataFrame(
+                    {
+                        f"{estimator}_runtime": grouped["runtime"].sum(),
+                        f"{estimator}_min_error": grouped["error"].min(),
+                        f"{estimator}_max_error": grouped["error"].max(),
+                        f"{estimator}_mean_error": grouped["error"].mean(),
+                        f"{estimator}_min_error_pct": grouped["error_pct"].min(),
+                        f"{estimator}_max_error_pct": grouped["error_pct"].max(),
+                        f"{estimator}_mean_error_pct": grouped["error_pct"].mean(),
+                    }
+                )
+                agg_frames.append(agg)
+            if agg_frames:
+                agg_df = pd.concat(agg_frames, axis=1).sort_index()
+                agg_df.index.name = "num_samples"
+                agg_csv = run_dir / f"{network}_aggregated.csv"
+                agg_df.to_csv(agg_csv)
+                print(f"  Saved aggregated estimator data to {agg_csv}")
+
+            bab_summary = {
+                "output_scale": output_scale,
+                "is_exact": bool(is_exact),
+                "exact_runtime": exact_runtime,
+                "final_runtime": float(bab_curve["runtime"].iloc[-1]),
+                "final_max_half_width": float(bab_curve["max_half_width"].iloc[-1]),
+                "final_max_half_width_pct": float(
+                    bab_curve["max_half_width_pct"].iloc[-1]
+                ),
+            }
+            summary_csv = run_dir / f"{network}_bab_summary.csv"
+            pd.Series(bab_summary).to_csv(summary_csv, header=False)
+            print(f"  Saved BaB summary to {summary_csv}")
+
         network_data.append(
             (network, bab_curve, estimator_data, output_scale, is_exact, exact_runtime)
         )
