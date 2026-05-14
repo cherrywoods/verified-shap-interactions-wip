@@ -43,6 +43,7 @@ experiments = [
   "colour-science==0.4.7",
   "xgboost==2.0.3",
   "numba==0.63.0b1",
+  "gurobipy==13.0.2",
 ]
 test = ["pytest==9.0.1"]
 extra = ["jupyter==1.1.1", "tqdm==4.67.1"]
