@@ -85,15 +85,22 @@ def coalitions_to_masks(
     return jnp.asarray(masks)
 
 
-def all_non_empty_coalitions(base_mask: Real[Array, " *shape"]) -> list[Coalition]:
-    """Every non-empty coalition of the input features."""
+def coalitions_up_to_order(
+    base_mask: Real[Array, " *shape"], order: int
+) -> list[Coalition]:
+    """Every coalition of the input features with size in ``1..order``."""
     indices = jnp.indices(base_mask.shape).reshape(base_mask.ndim, -1).T
     features = [tuple(index) for index in indices.tolist()]
     return [
         combination
-        for size in range(1, len(features) + 1)
+        for size in range(1, order + 1)
         for combination in it.combinations(features, size)
     ]
+
+
+def all_non_empty_coalitions(base_mask: Real[Array, " *shape"]) -> list[Coalition]:
+    """Every non-empty coalition of the input features."""
+    return coalitions_up_to_order(base_mask, prod(base_mask.shape))
 
 
 def sign_counts(
@@ -119,6 +126,22 @@ def sign_counts(
     sign = 1.0 - 2.0 * (num_excluded % 2.0)  # (-1)^{|T| - |I|}
     net_sign = jnp.where(num_free == 0.0, sign, 0.0)
     return num_relevant, net_sign
+
+
+def outside_counts(
+    coalitions: Box, targets_flat: Real[Array, " k f"]
+) -> tuple[Real[Array, " k b"], Real[Array, " k b"]]:
+    """Per (target, box): the number of *included* and *free* features outside ``T``.
+
+    These drive the outside weights of the interaction indices (see the index
+    modules).  Returned as matmuls of the outside-feature mask against the boxes.
+    """
+    lb, ub = coalitions
+    num_features = targets_flat.shape[-1]
+    included = lb.reshape(lb.shape[0], num_features)  # [b, f]
+    free = (ub - lb).reshape(lb.shape[0], num_features)  # [b, f]
+    outside = 1.0 - targets_flat  # [k, f]
+    return outside @ included.T, outside @ free.T  # i_o, f_o, each [k, b]
 
 
 def _prune_counts(

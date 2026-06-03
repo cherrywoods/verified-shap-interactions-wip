@@ -45,7 +45,12 @@ from jax.scipy.special import gammaln
 from jaxtyping import Array, Real
 
 from .coalition_branching import ComputeBounds, SplitStrategy, ValueFn
-from .interaction_bab import Coalition, SelectStrategy, interaction_bab
+from .interaction_bab import (
+    Coalition,
+    SelectStrategy,
+    interaction_bab,
+    outside_counts,
+)
 from .logger import Logger
 
 
@@ -57,15 +62,9 @@ def sii_weight(coalitions, targets_flat: Real[Array, " k f"]) -> Real[Array, " k
     ``i_o``/``f_o`` the included/free outside features.  Computed via log-gammas
     for numerical stability.
     """
-    lb, ub = coalitions
     num_features = targets_flat.shape[-1]
-    included = lb.reshape(lb.shape[0], num_features)  # [b, f]
-    free = (ub - lb).reshape(lb.shape[0], num_features)  # [b, f]
-    outside = 1.0 - targets_flat  # [k, f]
-
     m = (num_features - targets_flat.sum(axis=-1))[:, None]  # n - |T|, [k, 1]
-    i_o = outside @ included.T  # included outside features, [k, b]
-    f_o = outside @ free.T  # free outside features, [k, b]
+    i_o, f_o = outside_counts(coalitions, targets_flat)  # [k, b]
 
     log_weight = (
         gammaln(i_o + 1.0) + gammaln(m - i_o - f_o + 1.0) - gammaln(m - f_o + 2.0)

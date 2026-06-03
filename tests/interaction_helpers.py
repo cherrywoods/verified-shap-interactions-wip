@@ -89,3 +89,26 @@ def exact_sii(value_fn, base_shape, coalition) -> float:
                     derivative += (-1) ** (len(target) - w) * value
             total += kernel * derivative
     return total
+
+
+def exact_stii(value_fn, base_shape, order, coalition) -> float:
+    """Brute-force Shapley-Taylor Interaction Index of a coalition."""
+    target = list(coalition)
+    if len(target) < order:  # below the top order it is the Möbius dividend
+        return exact_moebius(value_fn, base_shape, coalition)
+
+    target_set = set(target)
+    all_cells = [tuple(idx) for idx in np.ndindex(*base_shape)]
+    others = [cell for cell in all_cells if cell not in target_set]
+    n = len(all_cells)
+    total = 0.0
+    for size in range(len(others) + 1):
+        kernel = (order / n) / math.comb(n - 1, size)
+        for outside in itertools.combinations(others, size):
+            derivative = 0.0
+            for w in range(len(target) + 1):
+                for inside in itertools.combinations(target, w):
+                    value = _value_at(value_fn, base_shape, [*outside, *inside])
+                    derivative += (-1) ** (len(target) - w) * value
+            total += kernel * derivative
+    return total

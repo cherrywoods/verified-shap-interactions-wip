@@ -31,7 +31,12 @@ from collections.abc import Sequence
 from jaxtyping import Array, Real
 
 from .coalition_branching import ComputeBounds, SplitStrategy, ValueFn
-from .interaction_bab import Coalition, SelectStrategy, interaction_bab
+from .interaction_bab import (
+    Coalition,
+    SelectStrategy,
+    interaction_bab,
+    outside_counts,
+)
 from .logger import Logger
 
 
@@ -39,10 +44,8 @@ def moebius_weight(
     coalitions, targets_flat: Real[Array, " k f"]
 ) -> Real[Array, " k b"]:
     """A box contributes a Möbius term iff no feature outside ``T`` is included."""
-    lb, _ = coalitions
-    included = lb.reshape(lb.shape[0], targets_flat.shape[-1])  # [b, f]
-    outside_included = (1.0 - targets_flat) @ included.T  # [k, b]
-    return (outside_included == 0.0).astype(lb.dtype)
+    included_outside, _ = outside_counts(coalitions, targets_flat)
+    return (included_outside == 0.0).astype(targets_flat.dtype)
 
 
 def multi_moebius_bab(
