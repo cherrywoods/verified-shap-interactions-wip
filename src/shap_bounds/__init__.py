@@ -1,5 +1,6 @@
 """Compute certified bounds on SHAP values."""
 
+from .moebius_bab import multi_moebius_bab
 from .multi_shap_bab import multi_shap_bab
 from .shap_bab import shap_bab
 from .value_functions import (
@@ -10,6 +11,7 @@ from .value_functions import (
 )
 
 __all__ = [
+    "multi_moebius_bab",
     "multi_shap_bab",
     "shap_bab",
     "baseline_value",
