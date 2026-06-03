@@ -15,11 +15,8 @@ def run_to_end(value_fn, base_mask, coalitions, **kwargs):
     )
 
 
-# ``fifo`` is omitted: the shared BranchQueue is broken in the existing codebase
-# (its insert() confuses leaf count with branch count) and multi_shap_bab fails
-# the same way -- out of scope for this module.
 @pytest.mark.parametrize("split_strategy", ["smears", "longest-edge", "lirpa-weights"])
-@pytest.mark.parametrize("select_strategy", ["max-diam", "min-diam", "lifo"])
+@pytest.mark.parametrize("select_strategy", ["max-diam", "min-diam", "fifo", "lifo"])
 def test_converges_to_exact_moebius(split_strategy, select_strategy):
     num_features = 3
     value_fn = relu_mlp(seed=0, num_features=num_features)

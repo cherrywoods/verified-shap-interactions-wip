@@ -11,12 +11,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from fmx import Box, alpha_crown, crown, crown_ibp, ibp
+from fmx.verify.bab.branch_queue import BranchQueue
+from fmx.verify.bab.branch_stack import BranchStack
+from fmx.verify.bab.priority_branch_queue import PriorityBranchStore
 from jaxtyping import Array, Bool, Int, Real
 
-from .branch_queue import BranchQueue
-from .branch_stack import BranchStack
 from .logger import ConsoleLogger, Logger
-from .priority_branch_store import PriorityBranchStore
 
 
 @jax.tree_util.register_dataclass
@@ -177,11 +177,13 @@ def multi_shap_bab(
                 total_coaliw = branches.total_coalition_weight
                 diameters = (branches.value_ub - branches.value_lb) * total_coaliw
                 scores = diameters if select_strategy == "max-diam" else -diameters
-                return jnp.where(branches.pruned, -jnp.inf, scores)
             case "fifo" | "lifo":
-                return None
+                # The queue/stack ignore priority for ordering but honour the
+                # -inf convention to prune; any finite score works otherwise.
+                scores = jnp.zeros(branches.value_lb.shape[0])
             case _:
                 raise ValueError(f"Invalid select strategy: {select_strategy}")
+        return jnp.where(branches.pruned, -jnp.inf, scores)
 
     def split(
         coalitions: Box[Real[Array, " b *shape"]],
@@ -408,10 +410,6 @@ def multi_shap_bab(
             prune_log_info,
         )
 
-    def drop_pruned(branches: BranchData) -> BranchData:
-        prune = branches.pruned
-        return jax.tree.map(lambda a: a[~prune], branches)
-
     if jit:
         bab_step = jax.jit(bab_step)
 
@@ -485,18 +483,10 @@ def multi_shap_bab(
 
     yield Box(shap_lbs.squeeze(), shap_ubs.squeeze())
 
-    match select_strategy:
-        case "fifo":
-            pruned = drop_pruned(prefilled)
-            branches = BranchQueue(pruned, batch_size)
-        case "lifo":
-            pruned = drop_pruned(prefilled)
-            branches = BranchStack(pruned, batch_size)
-        case _:
-            branches = PriorityBranchStore(
-                selection_priority(prefilled), prefilled, batch_size
-            )
-            branches.drop(max_priority=-float("inf"))
+    store_classes = {"fifo": BranchQueue, "lifo": BranchStack}
+    store_cls = store_classes.get(select_strategy, PriorityBranchStore)
+    branches = store_cls(selection_priority(prefilled), prefilled, batch_size)
+    branches.drop_pruned()
 
     for i in it.count(1):
         if (
@@ -518,14 +508,10 @@ def multi_shap_bab(
         shap_ubs = shap_ubs - old_shap_ubs + new_shap_ubs
         yield Box(shap_lbs.squeeze(), shap_ubs.squeeze())
 
-        if isinstance(branches, PriorityBranchStore):
-            branches.insert(priority, new_branches)
-            # drops pruned branches if they fill a batch
-            branches.drop(max_priority=-float("inf"))
-        else:
-            # shap bounds from the pruned branches remain part of the global bounds
-            pruned = drop_pruned(new_branches)
-            branches.insert(pruned)
+        # Shap bounds from the pruned branches remain part of the global bounds;
+        # the store drops them (priority -inf) so they are not refined further.
+        branches.insert(priority, new_branches)
+        branches.drop_pruned()
 
         num_fully_split = single_coalition.sum().item()
         num_tight = (tight_bounds & ~single_coalition).sum().item()

@@ -55,6 +55,22 @@ def exact_moebius(value_fn, base_shape, coalition) -> float:
     return total
 
 
+def exact_shapley(value_fn, base_shape, feature) -> float:
+    """Brute-force Shapley value of a single feature (an index tuple)."""
+    feature = tuple(feature)
+    all_cells = [tuple(idx) for idx in np.ndindex(*base_shape)]
+    others = [cell for cell in all_cells if cell != feature]
+    n = len(all_cells)
+    total = 0.0
+    for size in range(len(others) + 1):
+        weight = math.factorial(size) * math.factorial(n - 1 - size) / math.factorial(n)
+        for subset in itertools.combinations(others, size):
+            with_feature = _value_at(value_fn, base_shape, [*subset, feature])
+            without_feature = _value_at(value_fn, base_shape, subset)
+            total += weight * (with_feature - without_feature)
+    return total
+
+
 def exact_sii(value_fn, base_shape, coalition) -> float:
     """Brute-force Shapley Interaction Index of a coalition."""
     target = list(coalition)

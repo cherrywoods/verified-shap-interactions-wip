@@ -8,9 +8,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from fmx import Box, crown_ibp, ibp
+from fmx.verify.bab.priority_branch_queue import PriorityBranchStore
 from jaxtyping import Array, Int, Real
-
-from .priority_branch_store import PriorityBranchStore
 
 
 @jax.tree_util.register_dataclass
@@ -329,7 +328,8 @@ def shap_bab(
         """Computes the priority of branches that determine the order of selection."""
         match select_strategy:
             case "fifo" | "lifo":
-                scores = jnp.array([next(branch_counter) for _ in range(len(branches))])
+                num_branches = branches.shapley_lb.shape[0]
+                scores = jnp.array([next(branch_counter) for _ in range(num_branches)])
                 return scores if select_strategy == "lifo" else -scores
             case "max-diam" | "min-diam":
                 diameters = branches.shapley_ub - branches.shapley_lb
@@ -368,7 +368,8 @@ def shap_bab(
         if len(branches) == 0 or jnp.isclose(shapley_lb, shapley_ub):
             return None
 
-        batch, num_selected = branches.extract_max(return_size=True)
+        batch = branches.pop()
+        num_selected = batch.shapley_lb.shape[0]
 
         # Subtract here, since we will refine the bounds for batch
         shapley_lb = shapley_lb - batch.shapley_lb.sum()

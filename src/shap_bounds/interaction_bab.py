@@ -39,10 +39,11 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from fmx import Box
+from fmx.verify.bab.branch_queue import BranchQueue
+from fmx.verify.bab.branch_stack import BranchStack
+from fmx.verify.bab.priority_branch_queue import PriorityBranchStore
 from jaxtyping import Array, Bool, Real
 
-from .branch_queue import BranchQueue
-from .branch_stack import BranchStack
 from .coalition_branching import (
     ComputeBounds,
     SplitScorer,
@@ -52,7 +53,6 @@ from .coalition_branching import (
     value_bounder,
 )
 from .logger import ConsoleLogger, Logger
-from .priority_branch_store import PriorityBranchStore
 
 SelectStrategy = Literal["max-diam", "min-diam", "fifo", "lifo"]
 
@@ -228,8 +228,12 @@ def interaction_bab(
         upper = jnp.where(active, weight * (p * value_ub - q * value_lb), 0.0)
         return Box(lower.sum(axis=-1), upper.sum(axis=-1))
 
-    def selection_priority(branches: BranchData) -> Real[Array, " b"] | None:
-        """The priority deciding the order in which branches are split."""
+    def selection_priority(branches: BranchData) -> Real[Array, " b"]:
+        """The priority deciding the order in which branches are split.
+
+        Pruned branches get priority ``-inf``: the stores drop them on insert
+        (queue/stack) or via :meth:`drop_pruned` (priority store).
+        """
         match select_strategy:
             case "max-diam" | "min-diam":
                 num_relevant, _ = sign_counts(branches.coalitions, targets_flat)
@@ -237,11 +241,13 @@ def interaction_bab(
                 width = branches.value_ub - branches.value_lb
                 diameters = jnp.sum(weight * num_relevant * width, axis=0)
                 scores = diameters if select_strategy == "max-diam" else -diameters
-                return jnp.where(branches.pruned, -jnp.inf, scores)
             case "fifo" | "lifo":
-                return None
+                # The queue/stack ignore priority for ordering but honour the
+                # -inf convention to prune; any finite score works otherwise.
+                scores = jnp.zeros(branches.value_lb.shape[0])
             case _:
                 raise ValueError(f"Invalid select strategy: {select_strategy}")
+        return jnp.where(branches.pruned, -jnp.inf, scores)
 
     def to_prune(
         coalitions: Box, value_lb: Real[Array, " b"], value_ub: Real[Array, " b"]
@@ -274,9 +280,6 @@ def interaction_bab(
             new_bounds,
             prune_info,
         )
-
-    def drop_pruned(branches: BranchData) -> BranchData:
-        return jax.tree.map(lambda a: a[~branches.pruned], branches)
 
     if jit:
         bab_step = jax.jit(bab_step)
@@ -317,16 +320,10 @@ def interaction_bab(
 
     yield Box(bounds[0].squeeze(), bounds[1].squeeze())
 
-    match select_strategy:
-        case "fifo":
-            branches = BranchQueue(drop_pruned(prefilled), batch_size)
-        case "lifo":
-            branches = BranchStack(drop_pruned(prefilled), batch_size)
-        case _:
-            branches = PriorityBranchStore(
-                selection_priority(prefilled), prefilled, batch_size
-            )
-            branches.drop(max_priority=-float("inf"))
+    store_classes = {"fifo": BranchQueue, "lifo": BranchStack}
+    store_cls = store_classes.get(select_strategy, PriorityBranchStore)
+    branches = store_cls(selection_priority(prefilled), prefilled, batch_size)
+    branches.drop_pruned()
 
     lower, upper = bounds
     for i in it.count(1):
@@ -341,12 +338,10 @@ def interaction_bab(
         upper = upper - old_bounds[1] + new_bounds[1]
         yield Box(lower.squeeze(), upper.squeeze())
 
-        if isinstance(branches, PriorityBranchStore):
-            branches.insert(priority, new_branches)
-            branches.drop(max_priority=-float("inf"))
-        else:
-            # Pruned branches keep their contribution in the global bounds above.
-            branches.insert(drop_pruned(new_branches))
+        # Pruned branches keep their contribution in the global bounds above;
+        # the store drops them (priority -inf) so they are not refined further.
+        branches.insert(priority, new_branches)
+        branches.drop_pruned()
 
         counts = _prune_counts(*prune_info)
         if counts["invalid_bounds"] > 0 and total["invalid_bounds"] == 0:
