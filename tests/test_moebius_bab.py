@@ -1,56 +1,18 @@
-import itertools
-
 import jax
 import jax.numpy as jnp
-import numpy as np
 import pytest
 
 from shap_bounds import multi_moebius_bab
-from shap_bounds.moebius_bab import coalitions_to_masks
+from shap_bounds.interaction_bab import coalitions_to_masks
 
-
-def relu_mlp(seed: int, num_features: int, hidden: int = 4):
-    """A small, deterministic, non-linear value function bounded by fmx."""
-    k1, k2 = jax.random.split(jax.random.PRNGKey(seed))
-    weight1 = jax.random.normal(k1, (hidden, num_features))
-    weight2 = jax.random.normal(k2, (1, hidden))
-
-    def value_fn(coalitions):
-        flat = coalitions.reshape(coalitions.shape[0], -1)
-        return (jax.nn.relu(flat @ weight1.T) @ weight2.T).squeeze(-1)
-
-    return value_fn
-
-
-def all_non_empty(num_features: int):
-    features = [(i,) for i in range(num_features)]
-    return [
-        combination
-        for size in range(1, num_features + 1)
-        for combination in itertools.combinations(features, size)
-    ]
-
-
-def exact_moebius(value_fn, base_shape, coalition) -> float:
-    """Brute-force Möbius transform m(T) = sum_{S<=T} (-1)^{|T\\S|} v(S)."""
-    cells = list(coalition)
-    total = 0.0
-    for size in range(len(cells) + 1):
-        for subset in itertools.combinations(cells, size):
-            mask = np.zeros(base_shape)
-            for cell in subset:
-                mask[cell] = 1.0
-            value = float(value_fn(jnp.asarray(mask)[None])[0])
-            total += (-1) ** (len(cells) - size) * value
-    return total
+from .interaction_helpers import all_non_empty, collect, exact_moebius, relu_mlp
 
 
 def run_to_end(value_fn, base_mask, coalitions, **kwargs):
-    """Run the generator to convergence, returning the last and all bounds."""
-    bounds = list(
+    """Run multi_moebius_bab to convergence, returning the last and all bounds."""
+    return collect(
         multi_moebius_bab(value_fn, base_mask, coalitions, log=False, **kwargs)
     )
-    return bounds[-1], bounds
 
 
 # ``fifo`` is omitted: the shared BranchQueue is broken in the existing codebase
