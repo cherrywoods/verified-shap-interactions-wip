@@ -200,13 +200,24 @@ class CmdArgs:
         )
         return self
 
+    def interaction_estimator_args(self) -> "CmdArgs":
+        self.parser.add_argument(
+            "--interaction-estimator",
+            type=str,
+            default="SHAPIQ",
+            help="The shapiq approximator for estimating interaction indices. "
+            "Options: SHAPIQ, SVARMIQ, KernelSHAPIQ, PermutationSampling.",
+        )
+        return self
+
     def bound_method_args(self) -> "CmdArgs":
         self.parser.add_argument(
             "--bound-method",
             type=str,
             default="bab",
             help="The method to use for computing the bounds. "
-            "Options: bab (SHAP values), moebius, sii, stii (interaction indices).",
+            "Options: bab (SHAP values), moebius, sii, stii (interaction indices). "
+            "For interaction experiments this also selects the index.",
         )
         self.parser.add_argument(
             "--bound-options",
@@ -311,6 +322,15 @@ class CmdArgs:
     @property
     def interaction_order(self) -> int:
         return self.args.interaction_order
+
+    @property
+    def interaction_index(self) -> str:
+        """The interaction index, selected via --bound-method (moebius/sii/stii)."""
+        return self.args.bound_method.lower()
+
+    @property
+    def num_players(self) -> int:
+        return int(np.prod(self.base_mask.shape))
 
     @property
     def coalitions(self) -> list[list[tuple[int, ...]]]:
@@ -642,6 +662,44 @@ class CmdArgs:
                 )
             case _:
                 raise ValueError(f"Unknown bound method: {self.args.bound_method}")
+
+    def exact_interaction(self) -> Callable:
+        """Build the exact interaction-index reference (via shapiq)."""
+        from .interactionlib import exact_interaction_values
+
+        return partial(
+            exact_interaction_values,
+            self.value_function,
+            self.num_players,
+            self.interaction_index,
+            self.interaction_order,
+            self.coalitions,
+        )
+
+    def interaction_estimator(self) -> Callable:
+        """Build a shapiq interaction-index estimator, callable as (num_samples, seed)."""
+        from .interactionlib import estimate_interaction_values
+
+        value_function = self.value_function
+        num_players, index = self.num_players, self.interaction_index
+        order, coalitions = self.interaction_order, self.coalitions
+        approximator = self.args.interaction_estimator
+
+        def estimate(num_samples: int, seed: int | None = None) -> dict[str, float]:
+            if seed is None:
+                seed = self.args.seed
+            return estimate_interaction_values(
+                value_function,
+                num_players,
+                index,
+                order,
+                coalitions,
+                approximator=approximator,
+                budget=num_samples,
+                seed=seed,
+            )
+
+        return estimate
 
     @property
     def bound_kwargs(self) -> dict:

@@ -44,6 +44,7 @@ experiments = [
   "xgboost==2.0.3",
   "numba==0.63.0b1",
   "gurobipy==13.0.2",
+  "shapiq==1.5.1",
 ]
 test = ["pytest==9.0.1"]
 extra = ["jupyter==1.1.1", "tqdm==4.67.1"]
