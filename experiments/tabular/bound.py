@@ -17,6 +17,7 @@ if __name__ == "__main__":
         .model_args()
         .dataset_args()
         .feature_args()
+        .interaction_args()
         .shap_variant_args()
         .bound_method_args()
         .timeout_args()

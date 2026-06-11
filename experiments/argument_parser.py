@@ -2,6 +2,7 @@
 """Parsing command line arguments."""
 
 import argparse
+import itertools as it
 from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from functools import partial
@@ -20,7 +21,10 @@ from torch.utils.data import DataLoader
 from shap_bounds import (
     baseline_value,
     marginal_value,
+    multi_moebius_bab,
     multi_shap_bab,
+    multi_sii_bab,
+    multi_stii_bab,
     superfeature_baseline_value,
     superfeature_marginal_value,
 )
@@ -28,7 +32,7 @@ from shap_bounds.logger import Logger
 
 from . import shaplib
 from .datasets import NIHChestXrayDataset, load_dataset
-from .models import CNN, FlaxCNN, MLP
+from .models import CNN, MLP, FlaxCNN
 from .msrshap import leverage_shap, linear_msr, tree_msr
 
 
@@ -175,12 +179,34 @@ class CmdArgs:
         )
         return self
 
+    def interaction_args(self) -> "CmdArgs":
+        self.parser.add_argument(
+            "--interaction-order",
+            type=int,
+            default=2,
+            help="The interaction order. For the Shapley-Taylor index this is the "
+            "order of the index; for all indices it caps the size of the default "
+            "target coalitions.",
+        )
+        self.parser.add_argument(
+            "--coalitions",
+            type=str,
+            default=None,
+            help="The target coalitions whose interaction index to bound. "
+            "Options: a size keyword ('singletons', 'pairs', 'up-to-order'), or an "
+            "explicit specification 'i,j;k,l,m' (coalitions separated by ';', "
+            "feature indices within a coalition separated by ','). "
+            "Defaults to every coalition up to --interaction-order.",
+        )
+        return self
+
     def bound_method_args(self) -> "CmdArgs":
         self.parser.add_argument(
             "--bound-method",
             type=str,
             default="bab",
-            help="The method to use for computing the bounds.",
+            help="The method to use for computing the bounds. "
+            "Options: bab (SHAP values), moebius, sii, stii (interaction indices).",
         )
         self.parser.add_argument(
             "--bound-options",
@@ -281,6 +307,29 @@ class CmdArgs:
     @property
     def feature(self) -> int | None:
         return self.args.feature
+
+    @property
+    def interaction_order(self) -> int:
+        return self.args.interaction_order
+
+    @property
+    def coalitions(self) -> list[list[tuple[int, ...]]]:
+        """The target coalitions, each as a list of (flat) feature-index tuples."""
+        num_features = int(np.prod(self.base_mask.shape))
+        features = [(i,) for i in range(num_features)]
+        spec = self.args.coalitions
+        match None if spec is None else spec.lower().replace("_", "-"):
+            case None | "up-to-order":
+                sizes = range(1, self.interaction_order + 1)
+                return [list(c) for s in sizes for c in it.combinations(features, s)]
+            case "singletons":
+                return [[f] for f in features]
+            case "pairs":
+                return [list(c) for c in it.combinations(features, 2)]
+            case _:  # explicit "i,j;k,l,m"
+                return [
+                    [(int(i),) for i in part.split(",")] for part in spec.split(";")
+                ]
 
     @property
     def output_feature(self) -> int | None:
@@ -555,7 +604,7 @@ class CmdArgs:
     def bound_method(self, logger: Logger) -> Callable:
         match self.args.bound_method.lower():
             case "bab":
-                res = partial(
+                return partial(
                     multi_shap_bab,
                     self.value_function,
                     self.base_mask,
@@ -563,7 +612,34 @@ class CmdArgs:
                     log=logger,
                     **self.bound_kwargs,
                 )
-                return res
+            case "moebius":
+                return partial(
+                    multi_moebius_bab,
+                    self.value_function,
+                    self.base_mask,
+                    self.coalitions,
+                    log=logger,
+                    **self.bound_kwargs,
+                )
+            case "sii":
+                return partial(
+                    multi_sii_bab,
+                    self.value_function,
+                    self.base_mask,
+                    self.coalitions,
+                    log=logger,
+                    **self.bound_kwargs,
+                )
+            case "stii":
+                return partial(
+                    multi_stii_bab,
+                    self.value_function,
+                    self.base_mask,
+                    self.interaction_order,
+                    self.coalitions,
+                    log=logger,
+                    **self.bound_kwargs,
+                )
             case _:
                 raise ValueError(f"Unknown bound method: {self.args.bound_method}")
 

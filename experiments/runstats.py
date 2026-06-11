@@ -53,7 +53,11 @@ def machine_and_code_details() -> dict[str, str | int | float]:
             "used": f"{swap_stats.percent}%",
         },
     }
-    gpus = GPUtil.getGPUs()
+    try:
+        gpus = GPUtil.getGPUs()
+    except Exception as e:  # e.g. NVML driver/library mismatch — don't abort the run
+        info["GPUs"] = f"unavailable ({e})"
+        return info
     info["GPUs"] = len(gpus)
     for gpu in gpus:
         info[f"GPU {gpu.id}"] = {
