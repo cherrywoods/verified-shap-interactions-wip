@@ -91,6 +91,32 @@ def exact_sii(value_fn, base_shape, coalition) -> float:
     return total
 
 
+def exact_fsii(value_fn, base_shape, order, coalition) -> float:
+    """Brute-force top-order Faith-Shap index of a coalition (size must be order)."""
+    target = list(coalition)
+    assert len(target) == order, "top-order Faith-Shap requires |coalition| == order"
+    target_set = set(target)
+    all_cells = [tuple(idx) for idx in np.ndindex(*base_shape)]
+    others = [cell for cell in all_cells if cell not in target_set]
+    n = len(all_cells)
+    c = math.factorial(2 * order - 1) / math.factorial(order - 1) ** 2
+    total = 0.0
+    for size in range(len(others) + 1):
+        kernel = (
+            math.factorial(order + size - 1)
+            * math.factorial(n - size - 1)
+            / math.factorial(n + order - 1)
+        )
+        for outside in itertools.combinations(others, size):
+            derivative = 0.0
+            for w in range(len(target) + 1):
+                for inside in itertools.combinations(target, w):
+                    value = _value_at(value_fn, base_shape, [*outside, *inside])
+                    derivative += (-1) ** (len(target) - w) * value
+            total += c * kernel * derivative
+    return total
+
+
 def exact_stii(value_fn, base_shape, order, coalition) -> float:
     """Brute-force Shapley-Taylor Interaction Index of a coalition."""
     target = list(coalition)

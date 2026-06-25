@@ -98,6 +98,15 @@ def coalitions_up_to_order(
     ]
 
 
+def coalitions_of_order(
+    base_mask: Real[Array, " *shape"], order: int
+) -> list[Coalition]:
+    """Every coalition of the input features with size exactly ``order``."""
+    indices = jnp.indices(base_mask.shape).reshape(base_mask.ndim, -1).T
+    features = [tuple(index) for index in indices.tolist()]
+    return list(it.combinations(features, order))
+
+
 def all_non_empty_coalitions(base_mask: Real[Array, " *shape"]) -> list[Coalition]:
     """Every non-empty coalition of the input features."""
     return coalitions_up_to_order(base_mask, prod(base_mask.shape))
